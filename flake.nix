@@ -11,6 +11,7 @@
     let
       systems = [ "aarch64-darwin" "x86_64-linux" ];
       forAll = nixpkgs.lib.genAttrs systems;
+      kernels = import ./nix/kernels.nix;
     in {
       packages = forAll (system:
         let
@@ -20,9 +21,15 @@
             llvmPackages_22 = pkgs.llvmPackages_22;
           };
           shen-joy = pkgs.callPackage ./nix/shen-joy.nix { inherit odin; };
-          # Differential reference: Shen/CL v3.3.0 (pyrex41/shen-cl) on ShenOSKernel 43.4
-          # (see PROVENANCE.md). Archives are pinned by SHA-256 in the derivation.
-          shen-reference = pkgs.callPackage ./nix/shen-reference.nix { };
+          # Differential references (see PROVENANCE.md and nix/kernels.nix):
+          # one per kernel that has a published Shen/CL release. Archives are
+          # pinned by SHA-256. `shen-reference` is the default kernel's, or the
+          # newest published one while the default has none.
+          references = nixpkgs.lib.mapAttrs
+            (kernelVersion: _: pkgs.callPackage ./nix/shen-reference.nix { inherit kernelVersion; })
+            (nixpkgs.lib.filterAttrs (_: k: k.reference != null) kernels.versions);
+          shen-reference = references.${kernels.default} or
+            references.${nixpkgs.lib.last (builtins.attrNames references)};
           mcu-runtime = pkgs.runCommand "shen-joy-rp2040-runtime" { nativeBuildInputs = [ pkgs.llvmPackages_22.clang-unwrapped ]; } ''
             mkdir -p $out/lib $out/include
             clang --target=armv6m-none-eabi -std=c99 -Oz -ffreestanding -fno-builtin -nostdlib -I${./runtime/c} \
@@ -35,7 +42,9 @@
             name = "shen-joy-toolchain";
             paths = [ shen-joy odin pkgs.gnumake ];
           };
-        in { default = shen-joy; inherit shen-joy odin shen-reference mcu-runtime toolchain; });
+        in { default = shen-joy; inherit shen-joy odin shen-reference mcu-runtime toolchain; }
+          // nixpkgs.lib.mapAttrs' (v: nixpkgs.lib.nameValuePair
+            "shen-reference-${builtins.replaceStrings [ "." ] [ "_" ] v}") references);
       apps = forAll (system: {
         default = { type = "app"; program = "${self.packages.${system}.shen-joy}/bin/shen-joy"; };
       });
@@ -46,27 +55,34 @@
         let
           pkgs = import nixpkgs { inherit system; };
           package = self.packages.${system}.shen-joy;
-          shen-reference = self.packages.${system}.shen-reference;
-        in {
+          # kernel-<v>: the pinned archive matches its hash and VERSION.
+          kernelChecks = nixpkgs.lib.mapAttrs' (v: _: nixpkgs.lib.nameValuePair
+            "kernel-${builtins.replaceStrings [ "." ] [ "_" ] v}"
+            (pkgs.runCommand "shen-joy-kernel-${v}" { } ''
+              got="$(tar -xzOf ${import ./nix/kernel-archive.nix { inherit (pkgs) fetchurl; } v} ShenOSKernel-${v}/VERSION | tr -d '[:space:]')"
+              test "$got" = "${v}"
+              grep -Eq '^SUPPORTED="(.* )?${builtins.replaceStrings [ "." ] [ "[.]" ] v}( .*)?"$' ${./scripts/differential.sh}
+              grep -qx 'kernel="''${SHEN_KERNEL:-${kernels.default}}"' ${./scripts/differential.sh}
+              touch $out
+            '')) kernels.versions;
+          # differential-<v>: only for kernels with a pinned reference.
+          differentialChecks = nixpkgs.lib.mapAttrs' (v: _:
+            let key = builtins.replaceStrings [ "." ] [ "_" ] v; in
+            nixpkgs.lib.nameValuePair "differential-${key}"
+              (pkgs.runCommand "shen-joy-differential-${v}" { nativeBuildInputs = [ package ]; } ''
+                SHEN_KERNEL=${v} \
+                SHEN_REFERENCE=${self.packages.${system}."shen-reference-${key}"}/bin/shen-reference \
+                  bash ${./scripts/differential.sh} ${./tests}
+                touch $out
+              ''))
+            (nixpkgs.lib.filterAttrs (_: k: k.reference != null) kernels.versions);
+        in kernelChecks // differentialChecks // {
           inherit package;
           # The package derivation runs the Odin unit tests before building,
           # so this check cannot accidentally validate a different toolchain.
           unit = package;
           demo = pkgs.runCommand "shen-joy-demo" { } ''
             test "$(${package}/bin/shen-joy --demo)" = 37
-            touch $out
-          '';
-          differential = pkgs.runCommand "shen-joy-differential" { nativeBuildInputs = [ package shen-reference ]; } ''
-            cp ${./tests/differential.sjk} program.sjk
-            shen-joy compile --profile core program.sjk --output program.sji >/dev/null
-            actual="$(shen-joy run program.sji)"
-            expected="$(shen-reference eval -l ${./tests/differential.shen} | sed -n 's/^SJ_RESULT=//p' | head -n1)"
-            test "$actual" = "$expected"
-            cp ${./tests/data-differential.sjk} data.sjk
-            shen-joy compile --profile arena data.sjk --output data.sji >/dev/null
-            actual="$(shen-joy run data.sji)"
-            expected="$(shen-reference eval -l ${./tests/data-differential.shen} | sed -n 's/^SJ_RESULT=//p' | head -n1)"
-            test "$actual" = "$expected"
             touch $out
           '';
           conformance = pkgs.runCommand "shen-joy-cross-conformance" { nativeBuildInputs = [ package pkgs.stdenv.cc pkgs.iverilog pkgs.yosys ]; } ''

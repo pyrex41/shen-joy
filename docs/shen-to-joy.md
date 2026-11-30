@@ -55,15 +55,16 @@ of the device image.
 Bounded lists/vectors and device primitives are selectable capabilities.
 Restricted closures and traps remain explicit future capabilities.
 
-## Kernel baseline: ShenOSKernel 43.4
+## Kernel baseline: ShenOSKernel 43.7 and 43.4
 
-The subset is defined relative to the community ShenOSKernel 43.4
-(`Shen-Language/shen-sources` tag `shen-43.4`). That is the kernel shipped by
-Shen/CL 3.3.0 (`pyrex41/shen-cl`), which is also the differential reference; see
+The subset is defined relative to the community ShenOSKernel 43.7
+(`Shen-Language/shen-sources` tag `shen-43.7`, the default) and 43.4 (tag
+`shen-43.4`), with the same bounds on both; see
 [PROVENANCE.md](../PROVENANCE.md). The Tarver S42.0 lineage is not used.
-shen-joy runs no kernel code. A kernel change matters here only if it changes
-the KLambda that a host lowerer receives for subset programs, or the meaning
-of the operations the subset keeps.
+shen-joy runs no kernel code, so it has no native overrides of kernel
+functions. A kernel change matters here only if it changes the KLambda that a
+host lowerer receives for subset programs, or the meaning of the operations
+the subset keeps.
 
 | Kernel change | Status in shen-joy | Reason |
 |---|---|---|
@@ -78,71 +79,37 @@ of the operations the subset keeps.
 | 43.3/43.4 `expand-dynamic` extension; stlib type declarations (`shen.declare-with-signature`) and arity registrations (`shen.update-lambda-table/precompiled`) pre-expanded | Excluded | They change how the host kernel and standard library initialise, not the KLambda emitted for subset programs. No standard library runs on the device. |
 | 43.1 public stream metadata (`char-stream?`, `read-unit-string`, `write-string`) | Host integration only | These names are part of the port-facing kernel contract and are recorded in the provenance. shen-joy has no stream device, reader, or writer; normalized input and the bounded VM therefore reject stream operations outside the declared host boundary. |
 | 41.1 precompiled `stlib.kl` | Excluded | No standard library runs on the device. A call to an StLib function is an unknown name and is rejected. |
+| 43.5 right-associated macros (`let`, `do`, `@p`, `@v`, `append`, `and`, `or`, `+`, `*`) expand in one pass | In scope; no effect | The expansion is the same. Shaken user KLambda using n-ary `and`, `or`, `+`, `*`, `let` and `do` matches between 43.4 and 43.7 apart from gensym numbers. |
+| 43.5 portable dictionary: new `shen.dict-index`, bucket choice and iteration order | Excluded | Dictionaries are outside the subset and shen-joy has no native dictionary or property store. |
+| 43.5 namespace `export`/`import`/`shadow` and syntax annotators | Excluded | Packages and symbols are host-side only. |
+| 43.6 list patterns inside custom patterns | Excluded | A host pattern-compiler extension. Plain list patterns lower to the same KLambda. |
+| 43.7 StLib export registration; new `read-data` / `eval-data` | Excluded | No standard library, reader or `eval` on the device. |
+| Other changed 43.5 to 43.7 defuns (type checker, writer, tracker, toplevel, launcher, `expand-dynamic`, initialisation) | Excluded | They run on the host or are outside the subset. `core.kl`, which compiles Shen to KLambda, and `sys.kl` have no changed defun. |
 
-**Subset semantics are unchanged.** None of the changes above affect
+Between the `klambda/` directories of 43.4 and 43.7, 34 defuns are added, one
+is removed (`shen.x.namespaces.import-name`) and 109 differ (comparing parsed
+bodies, ignoring generated variable numbers).
+
+**Subset semantics are unchanged.** None of the changes above affects
 first-order fixnum/boolean code, `let`, `if`/`cond`, `do`, tail calls, or the
 list and absvector primitives that the `arena` profile models. With default
-settings, the KLambda that 43.4 emits for the subset fixtures
-(`tests/differential.shen`, and Yggdrasil's `tests/joy-sum.shen` and
-`tests/fib.shen`) has the same shape as the S42.0 output checked in at
-Yggdrasil's `tests/fib.kl`. Only the gensym numbers differ. The differential
-programs give the same results as on the 43.4 reference (`92` and `51`). The existing differences from full Shen still apply:
+settings, the user KLambda that 43.4 and 43.7 emit for Yggdrasil's
+`tests/joy-sum.shen` and for programs with the shapes of the differential
+fixtures, plus a program covering n-ary operators, guards and list patterns,
+is the same apart from gensym numbers. The differential programs give `92` and
+`51` on both references. The existing differences from full Shen still apply:
 signed 30-bit fixnums instead of Shen numbers, scalar-only `=`, and a bounded
 arena. They are not kernel-version dependent.
 
-The supported boundary is therefore a small, first-order slice of the full
-43.4 kernel: arithmetic and comparisons, conditionals and sequencing, known
-arity direct and tail calls, static quotations, and the bounded list/vector
-profile. The full kernel's reader, dictionaries, symbols/packages, dynamic
-evaluation, streams, foreign calls, concurrency, Prolog, type-system
-extensions, and unrestricted closures remain outside the device image and are
-host-side or explicit capability rejects.
+The supported boundary is therefore a small, first-order slice of either full
+kernel: arithmetic and comparisons, conditionals and sequencing, known arity
+direct and tail calls, static quotations, and the bounded list/vector profile.
+The full kernel's reader, dictionaries, symbols/packages, dynamic evaluation,
+streams, foreign calls, concurrency, Prolog, type-system extensions, and
+unrestricted closures remain outside the device image and are host-side or
+explicit capability rejects. No kernel test suite is run or claimed.
 
-A real 43.4 shake through Yggdrasil is not available in this repository;
-Yggdrasil's 43.4 port owns that integration. When its `joy`
-lowerer must keep rejecting factorised `freeze`/`thaw` continuations. The
-pattern compiler also emits `and` tests for multi-column patterns, for example
-`(and (cons? V) (= 1 W))`. The lowerer must lower these or reject them with
-capability status 3. This is not new in 43.4.
-
-## Normalized input accepted by the compiler
-
-The M2 frontend deliberately accepts normalized KLambda-style s-expressions,
-not arbitrary Shen source. A file has one `program` form containing imports,
-functions, and zero-arity entries:
-
-```lisp
-(program
-  (import adc-read 1 0 1 effectful)
-  (function square+1 (X) (+ (* X X) 1))
-  (function main () (square+1 6))
-  (entry main))
-```
-
-Expressions are signed 30-bit integers, `true`, `false`, `nil`, variables,
-`if`, `do`, `let`, `+`, `-`, `*`, `=`, `<`, static first-order calls,
-`cons`, `head`, `tail`, `nil?`, fixed-length `vector`, `vector-get`,
-`vector-set`, and `(device NAME ARG...)`. Imports declare numeric identity,
-input/output count, and `deterministic` or `effectful` classification.
-The normalized input is the output of an upstream Shen typechecking/lowering
-step; this compiler does not contain the Shen typechecker. Equality is scalar
-(fixnums, booleans, and static quotations); structural list/vector equality is
-unsupported and returns an explicit status if invalid normalized input uses it.
-
-Every recursive call must be in tail position. For a finite conservative
-return-stack proof, non-tail calls may only target an earlier function in the
-file; helpers therefore precede callers. Functions have at most 16 parameters,
-programs 128 functions, normalized trees 4096 nodes, and generated images
-16384 instructions. These are host compiler limits with named diagnostics,
-not device-side parser behavior.
-
-For version 1's invocation arena, allocation sites must remain in an entry
-function and cannot be reached through a call or recursion. This intentionally
-conservative rule makes the summed arena ceiling sound. Programs needing
-repeated allocation require a later region/copying profile and are rejected.
-
-Repeated operands such as `(* X X)` are statically scheduled as a `dup-mul`
-superinstruction. `let` values and distant uses use indexed frame locals.
-The compiler rejects unknown names, wrong arities, forward/non-tail recursive
-calls, runtime evaluation, closures, strings, symbols, traps, arbitrary
-quotations, and dynamic globals before image emission.
+Yggdrasil owns the `joy` lowerer. It must keep rejecting factorised
+`freeze`/`thaw` continuations. The pattern compiler also emits `and` tests for
+multi-column patterns, for example `(and (cons? V) (= 1 W))`; the lowerer must
+lower these or reject them with capability status 3. This is not new in 43.7.

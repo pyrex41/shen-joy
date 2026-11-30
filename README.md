@@ -40,12 +40,42 @@ nix run . -- --demo
 
 The demo evaluates Joy-style `6 dup * 1 +` and prints `37`.
 
-The subset is defined against the community ShenOSKernel 43.4, the kernel
-shipped by Shen/CL 3.3.0 (`pyrex41/shen-cl`). `nix flake check` differentially
-tests against a pinned Shen/CL 3.3.0 build (`.#shen-reference`). See
-[PROVENANCE.md](PROVENANCE.md) for the lineage and hashes, and
-[docs/shen-to-joy.md](docs/shen-to-joy.md#kernel-baseline-shenoskernel-434)
-for which kernel changes are in scope.
+## Kernels
+
+The subset is defined against the community ShenOSKernel **43.7** (default)
+and **43.4**, with the same bounds on both. shen-joy runs no kernel code, so
+there is no kernel directory, no `(version)` and no kernel test suite here. A
+kernel matters for the KLambda a host lowerer receives and for the reference
+shen-joy is compared with.
+
+| Kernel | Differential reference | Checked by |
+|---|---|---|
+| 43.7 | a Shen/CL build on 43.7 that you supply; no published release yet | `scripts/differential.sh` (manual) |
+| 43.4 | Shen/CL 3.3.0 (`pyrex41/shen-cl`), pinned (`.#shen-reference`) | `nix flake check` (`differential-43_4`) |
+
+`SHEN_KERNEL` selects the kernel for the script (default `43.7`); an unknown
+version is an error that lists the supported ones:
+
+```sh
+nix build . -o result
+SHEN_JOY=result/bin/shen-joy SHEN_REFERENCE=/path/to/shen-on-43.7 scripts/differential.sh
+nix build .#shen-reference-43_4 -o result-ref
+SHEN_KERNEL=43.4 SHEN_JOY=result/bin/shen-joy \
+  SHEN_REFERENCE=result-ref/bin/shen-reference scripts/differential.sh
+```
+
+To add a kernel:
+
+1. Add its version, release commit and archive SHA-256 to `nix/kernels.nix`
+   (and its Shen/CL release, once there is one).
+2. Add the version to `SUPPORTED` in `scripts/differential.sh`; the
+   `kernel-<version>` flake check fails until you do. To change the default,
+   change it in both files.
+3. Diff the two releases' `klambda/`, compare the user KLambda shaken from the
+   fixtures on both, and record the result in
+   [docs/shen-to-joy.md](docs/shen-to-joy.md#kernel-baseline-shenoskernel-437-and-434).
+
+See [PROVENANCE.md](PROVENANCE.md) for the lineage and hashes.
 
 See [docs/shen-to-joy.md](docs/shen-to-joy.md) for why the compiler uses a
 hybrid stack/local representation instead of mechanically translating all
