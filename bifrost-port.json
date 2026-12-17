@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "name": "shen-joy",
+  "groups": [
+    {
+      "source": "sources",
+      "files": [
+        "core.shen"
+      ],
+      "layers": [
+        "port/bifrost"
+      ],
+      "only_changed": true
+    }
+  ]
+}
