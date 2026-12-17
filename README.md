@@ -132,3 +132,21 @@ To enforce both checks automatically, add `--runner ./shen --runner-arg script`
 before the final dot in the check command for a launcher using `shen script FILE`.
 Adjust the executable and arguments to match your launcher.
 Composition alone does not switch the bundled kernel or certify the port.
+
+## Bifrost upgrade adapter
+
+Use a clean committed checkout and a Bifrost CLI with `kernel upgrade`.
+The [adapter](bifrost-upgrade.json) runs in a separate clone.
+Host-only. Supply SHEN_RELEASE_COMMIT and an absolute SHEN_REFERENCE executable built for the candidate. The pinned Nix flake builds and tests the bounded VM. Two differential programs run against the reference. The VM does not boot the kernel.
+
+Set VERSION and SHA256 from the trusted upstream release. Commit values are
+full upstream Git IDs. Suite counts are reviewed totals for the selected
+release. SHEN_SUITE_COUNTS is a quoted pair of kernel and extension counts.
+
+```sh
+bifrost kernel upgrade "$VERSION" --sha256 "$SHA256" --execute \
+  --out "$(mktemp -d)/candidate" .
+```
+
+Inspect the staged diff under the reported clone path. Only add `--pr`
+when the local Git and gh accounts should publish the passing change.
